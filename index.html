@@ -773,7 +773,7 @@ function update(dt) {
   dip += dipSpeed * dt;
   // Wheelie: you and the scooter tilt around the back wheel
   const lifting = !air && speed > 0.5 && !!L?.buttons[4]?.pressed;
-  wheelie += ((lifting ? 0.4 : 0) - wheelie) * Math.min(1, 5 * dt);
+  wheelie += ((lifting ? 0.25 : 0) - wheelie) * Math.min(1, 5 * dt);
   if (lifting) {
     wheelieTime += dt;
     if (wheelieTime >= 0.5) { wheelieTime = 0; score += 20; show('Wheelie! Score: ' + score); }
