@@ -53,7 +53,25 @@ function box(parent, w, h, d, color, x, y, z) {
 
 // The city
 const HALF = 60;
-box(scene, 120, 0.2, 120, 0x555555, 0, -0.1, 0);
+function noise(base, spread, repeat) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = base; g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 2500; i++) {
+    const v = Math.random() < 0.5 ? 0 : 255;
+    g.fillStyle = `rgba(${v},${v},${v},${Math.random() * spread})`;
+    g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  return t;
+}
+const street = box(scene, 120, 0.2, 120, 0xffffff, 0, -0.1, 0);
+street.material.map = noise('#4a4a4d', 0.25, 30);
+box(scene, 260, 0.1, 260, 0x55703f, 0, -0.3, 0);
 const houses = [];
 function cyl(parent, r1, r2, h, color, x, y, z) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }));
@@ -69,13 +87,30 @@ wc.fillStyle = '#fff'; wc.fillRect(0, 0, 64, 64);
 wc.fillStyle = '#555'; wc.fillRect(14, 10, 36, 44);
 wc.fillStyle = '#9fc4e0'; wc.fillRect(17, 13, 30, 38);
 wc.fillStyle = '#555'; wc.fillRect(31, 13, 2, 38);
+const stripes = [];
 for (let i = -50; i <= 50; i += 4) {
   for (const lane of [-30, -10, 10, 30]) {
-    box(scene, 0.15, 0.02, 1.6, 0xeeeeee, lane, 0.011, i);
-    box(scene, 1.6, 0.02, 0.15, 0xeeeeee, i, 0.012, lane);
+    stripes.push([lane, i, 0.15, 1.6], [i, lane, 1.6, 0.15]);
   }
 }
-const colors = [0xd9534f, 0xf0ad4e, 0x5bc0de, 0x5cb85c, 0x9b7ede];
+// Crosswalks
+for (const cx of [-30, -10, 10, 30]) {
+  for (const cz of [-30, -10, 10, 30]) {
+    for (let k = -3; k <= 3; k += 1) stripes.push([cx + k, cz + 4.8, 0.5, 1.6], [cx + 4.8, cz + k, 1.6, 0.5]);
+  }
+}
+const paint = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.02, 1),
+  new THREE.MeshLambertMaterial({ color: 0xdddddd }), stripes.length);
+const dummy = new THREE.Object3D();
+stripes.forEach(([x, z, w, d], i) => {
+  dummy.position.set(x, 0.011, z);
+  dummy.scale.set(w, 1, d);
+  dummy.updateMatrix();
+  paint.setMatrixAt(i, dummy.matrix);
+});
+paint.receiveShadow = true;
+scene.add(paint);
+const colors = [0xb5654a, 0xd8c3a0, 0x8d9aa6, 0xc7b8a8, 0x9c5b4b];
 let n = 0;
 for (let x = -40; x <= 40; x += 20) {
   for (let z = -40; z <= 40; z += 20) {
@@ -88,8 +123,13 @@ for (let x = -40; x <= 40; x += 20) {
     const house = box(scene, 9, h, 9, colors[n % colors.length], x, h / 2, z);
     house.material.map = t;
     box(scene, 9.4, 0.3, 9.4, 0x444444, x, h + 0.15, z);
-    box(scene, 12, 0.03, 12, 0xaaaaaa, x, 0.015, z);
-    box(scene, 1.4, 2.2, 0.1, 0x5a3a22, x, 1.1, z + 4.55);
+    const walk = box(scene, 12, 0.03, 12, 0xffffff, x, 0.015, z);
+    walk.material.map = noise('#a9a59d', 0.3, 6);
+    box(scene, 12.3, 0.02, 12.3, 0x777777, x, 0.008, z);
+    box(scene, 9.3, 1.2, 9.3, 0x555050, x, 0.6, z);
+    box(scene, 1.4, 2.2, 0.5, 0x5a3a22, x, 1.1, z + 4.5);
+    box(scene, 2.4, 0.12, 0.9, colors[(n + 2) % colors.length], x, 2.5, z + 5);
+    box(scene, 2, 1, 2, 0x777777, x + 2, h + 0.8, z - 2);
     for (const dx of [-5.5, 5.5]) {
       cyl(scene, 0.15, 0.2, 2, 0x6b4a2b, x + dx, 1, z + 5.5);
       const leaves = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 1), new THREE.MeshLambertMaterial({ color: 0x3f8f3a }));
@@ -102,6 +142,55 @@ for (let x = -40; x <= 40; x += 20) {
     houses.push({ x, z, r: 4.9 });
     n++;
   }
+}
+
+// Parked cars
+const cars = [];
+function car(x, z, color) {
+  box(scene, 3.4, 0.55, 1.5, color, x, 0.6, z);
+  box(scene, 1.8, 0.5, 1.4, color, x - 0.2, 1.1, z);
+  box(scene, 1.6, 0.34, 1.42, 0x223344, x - 0.2, 1.13, z);
+  for (const dx of [-1.1, 1.1]) {
+    for (const dz of [-0.72, 0.72]) {
+      cyl(scene, 0.33, 0.33, 0.22, 0x111111, x + dx, 0.33, z + dz).rotation.x = Math.PI / 2;
+    }
+  }
+  box(scene, 0.06, 0.14, 1.2, 0xfff3b0, x + 1.71, 0.65, z);
+  box(scene, 0.06, 0.14, 1.2, 0xaa1111, x - 1.71, 0.65, z);
+  cars.push({ x, z });
+}
+[[-40, -33], [-20, -47], [20, -33], [40, -7], [-40, 13], [-20, 7], [20, 27], [40, 33], [0, -27], [0, 33]]
+  .forEach(([x, z], i) => car(x, z, [0xc0392b, 0x2c5aa0, 0xeeeeee, 0x222222, 0x777f87][i % 5]));
+
+// Park in the middle
+const lawn = box(scene, 12, 0.02, 12, 0xffffff, 0, 0.005, 0);
+lawn.material.map = noise('#4f8a3c', 0.3, 5);
+for (const x of [-5, 5]) {
+  for (const z of [-5, 5]) {
+    cyl(scene, 0.15, 0.22, 2.2, 0x6b4a2b, x, 1.1, z);
+    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2, 1), new THREE.MeshLambertMaterial({ color: 0x3f7f33, flatShading: true }));
+    crown.position.set(x, 3, z);
+    crown.castShadow = true;
+    scene.add(crown);
+  }
+  box(scene, 0.5, 0.1, 1.8, 0x8a5a2b, x * 0.8, 0.45, 0);
+  box(scene, 0.1, 0.5, 1.8, 0x8a5a2b, x * 0.85, 0.75, 0);
+  cyl(scene, 0.25, 0.22, 0.8, 0x335544, x * 0.8, 0.4, 1.6);
+}
+
+// Clouds and buildings far away
+const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+const puff = new THREE.IcosahedronGeometry(1, 1);
+for (let i = 0; i < 36; i++) {
+  const c = new THREE.Mesh(puff, cloudMat);
+  const angle = Math.floor(i / 3) * 0.52 + (i % 3) * 0.05;
+  c.position.set(Math.cos(angle) * 110, 38 + (i % 3) * 1.5, Math.sin(angle) * 110);
+  c.scale.set(6, 2.5, 6);
+  scene.add(c);
+}
+for (let i = 0; i < 40; i++) {
+  const angle = i / 40 * Math.PI * 2, h = 10 + (i * 13) % 18;
+  box(scene, 8, h, 8, 0x7d8a99, Math.cos(angle) * 85, h / 2, Math.sin(angle) * 85).castShadow = false;
 }
 
 // Ramps: you ride up in direction dir
@@ -291,6 +380,7 @@ function update(dt) {
   let nx = p.x - Math.sin(heading) * speed * dt;
   let nz = p.z - Math.cos(heading) * speed * dt;
   const hit = houses.some(h => Math.abs(nx - h.x) < h.r && Math.abs(nz - h.z) < h.r)
+    || (p.y < 1.2 && cars.some(c => Math.abs(nx - c.x) < 2 && Math.abs(nz - c.z) < 1.1))
     || Math.abs(nx) > HALF - 1 || Math.abs(nz) > HALF - 1
     || (!air && ground(nx, nz) - p.y > 0.4)
     || (air && ground(nx, nz) - p.y > 0.4);
