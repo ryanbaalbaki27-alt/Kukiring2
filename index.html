@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scooter City</title>
+<style>body{margin:0;background:#000;color:#fff;font-family:sans-serif}#info{position:absolute;top:12px;left:12px;right:12px;text-shadow:0 0 4px #000}</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="info">Scooter City. Right trigger: gas. Left trigger: brake. Left stick: steer. A: jump. In the air: B = tailwhip, right stick sideways = barspin, right stick up = 360. Collect coins. X: recenter.</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 40, 140);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 1.3));
+const sun = new THREE.DirectionalLight(0xfff1dd, 2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 80 });
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun, sun.target);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 300);
+camera.position.set(0, 1.6, 0);
+const rig = new THREE.Group();
+const body = new THREE.Group();
+body.add(camera);
+rig.add(body);
+scene.add(rig);
+
+function box(parent, w, h, d, color, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
+  m.position.set(x, y, z);
+  m.castShadow = h > 0.3 || parent !== scene;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+// The city
+const HALF = 60;
+box(scene, 120, 0.2, 120, 0x555555, 0, -0.1, 0);
+const houses = [];
+function cyl(parent, r1, r2, h, color, x, y, z) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }));
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  parent.add(m);
+  return m;
+}
+const win = document.createElement('canvas');
+win.width = win.height = 64;
+const wc = win.getContext('2d');
+wc.fillStyle = '#fff'; wc.fillRect(0, 0, 64, 64);
+wc.fillStyle = '#555'; wc.fillRect(14, 10, 36, 44);
+wc.fillStyle = '#9fc4e0'; wc.fillRect(17, 13, 30, 38);
+wc.fillStyle = '#555'; wc.fillRect(31, 13, 2, 38);
+for (let i = -50; i <= 50; i += 4) {
+  for (const lane of [-30, -10, 10, 30]) {
+    box(scene, 0.15, 0.02, 1.6, 0xeeeeee, lane, 0.011, i);
+    box(scene, 1.6, 0.02, 0.15, 0xeeeeee, i, 0.012, lane);
+  }
+}
+const colors = [0xd9534f, 0xf0ad4e, 0x5bc0de, 0x5cb85c, 0x9b7ede];
+let n = 0;
+for (let x = -40; x <= 40; x += 20) {
+  for (let z = -40; z <= 40; z += 20) {
+    if (x === 0 && z === 0) continue;
+    const h = 6 + (n * 7) % 11;
+    const t = new THREE.CanvasTexture(win);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(4, Math.round(h / 2));
+    const house = box(scene, 9, h, 9, colors[n % colors.length], x, h / 2, z);
+    house.material.map = t;
+    box(scene, 9.4, 0.3, 9.4, 0x444444, x, h + 0.15, z);
+    box(scene, 12, 0.03, 12, 0xaaaaaa, x, 0.015, z);
+    box(scene, 1.4, 2.2, 0.1, 0x5a3a22, x, 1.1, z + 4.55);
+    for (const dx of [-5.5, 5.5]) {
+      cyl(scene, 0.15, 0.2, 2, 0x6b4a2b, x + dx, 1, z + 5.5);
+      const leaves = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 1), new THREE.MeshLambertMaterial({ color: 0x3f8f3a }));
+      leaves.position.set(x + dx, 2.7, z + 5.5);
+      leaves.castShadow = true;
+      scene.add(leaves);
+    }
+    cyl(scene, 0.07, 0.1, 4, 0x333333, x + 5.5, 2, z - 5.5);
+    box(scene, 0.4, 0.2, 0.4, 0xfff3b0, x + 5.5, 4.05, z - 5.5);
+    houses.push({ x, z, r: 4.9 });
+    n++;
+  }
+}
+
+// Ramps: you ride up in direction dir
+const ramps = [];
+function ramp(x, z, dir) {
+  const W = 3, L = 4, H = 1.2;
+  const s = new THREE.Shape();
+  s.moveTo(0, 0); s.lineTo(L, 0); s.lineTo(L, H); s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: W, bevelEnabled: false });
+  g.translate(-L / 2, 0, -W / 2);
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xffdd33 }));
+  m.position.set(x, 0, z);
+  m.rotation.y = dir;
+  scene.add(m);
+  ramps.push({ x, z, dir, W, L, H });
+}
+ramp(0, -10, Math.PI / 2);
+ramp(10, 0, 0);
+ramp(-10, 0, Math.PI);
+ramp(0, 10, -Math.PI / 2);
+ramp(30, -10, Math.PI / 2);
+ramp(-30, 10, -Math.PI / 2);
+
+function ground(x, z) {
+  for (const r of ramps) {
+    const dx = x - r.x, dz = z - r.z;
+    const a = dx * Math.cos(r.dir) - dz * Math.sin(r.dir);
+    const b = dx * Math.sin(r.dir) + dz * Math.cos(r.dir);
+    if (Math.abs(a) < r.L / 2 && Math.abs(b) < r.W / 2) return (a / r.L + 0.5) * r.H;
+  }
+  return 0;
+}
+
+// The scooter
+const scooter = new THREE.Group();
+rig.add(scooter);
+const deck = new THREE.Group();
+scooter.add(deck);
+box(deck, 0.22, 0.06, 0.8, 0x222222, 0, 0.14, 0);
+function wheel(parent, z) {
+  cyl(parent, 0.13, 0.13, 0.13, 0x111111, 0, 0.11, z).rotation.z = Math.PI / 2;
+  cyl(parent, 0.06, 0.06, 0.14, 0x8844ff, 0, 0.11, z).rotation.z = Math.PI / 2;
+}
+wheel(deck, 0.46);
+box(deck, 0.14, 0.03, 0.22, 0x8844ff, 0, 0.26, 0.46);
+for (const x of [-0.115, 0.115]) box(deck, 0.01, 0.03, 0.7, 0x8844ff, x, 0.14, 0);
+const tail = box(deck, 0.1, 0.04, 0.02, 0xff0000, 0, 0.23, 0.575);
+tail.material.emissive.set(0xff0000);
+const bar = new THREE.Group();
+bar.position.z = -0.45;
+scooter.add(bar);
+cyl(bar, 0.035, 0.045, 0.9, 0x1a1a1a, 0, 0.62, 0);
+cyl(bar, 0.02, 0.02, 0.56, 0x222222, 0, 1.07, 0).rotation.z = Math.PI / 2;
+for (const x of [-0.24, 0.24]) cyl(bar, 0.03, 0.03, 0.12, 0x111111, x, 1.07, 0).rotation.z = Math.PI / 2;
+const lampBox = box(bar, 0.1, 0.07, 0.04, 0xffffee, 0, 0.9, -0.06);
+lampBox.material.emissive.set(0xffffcc);
+const beam = new THREE.SpotLight(0xffffdd, 6, 12, 0.5, 0.5);
+beam.position.set(0, 0.9, -0.1);
+beam.target.position.set(0, 0, -4);
+bar.add(beam, beam.target);
+// Suspension
+for (const x of [-0.07, 0.07]) cyl(bar, 0.018, 0.018, 0.22, 0x8844ff, x, 0.25, 0);
+wheel(bar, 0);
+
+// Score sign
+const canvas = document.createElement('canvas');
+canvas.width = 512; canvas.height = 128;
+const tex = new THREE.CanvasTexture(canvas);
+const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+sign.scale.set(0.4, 0.1, 1);
+sign.position.set(0, 1.22, -0.5);
+scooter.add(sign);
+function show(text) {
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#000'; c.fillRect(0, 0, 512, 128);
+  c.fillStyle = '#fff'; c.font = 'bold 44px sans-serif'; c.textAlign = 'center';
+  c.fillText(text, 256, 80);
+  tex.needsUpdate = true;
+}
+show('Score: 0');
+
+const meter = document.createElement('canvas');
+meter.width = 256; meter.height = 128;
+const meterTex = new THREE.CanvasTexture(meter);
+const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.07), new THREE.MeshBasicMaterial({ map: meterTex }));
+screen.position.set(0, 1.105, -0.45);
+screen.rotation.x = -0.9;
+scooter.add(screen);
+let shown = -1, dip = 0, dipSpeed = 0, wasAir = false;
+function meterShow(kmh) {
+  if (kmh === shown) return;
+  shown = kmh;
+  const c = meter.getContext('2d');
+  c.fillStyle = '#111'; c.fillRect(0, 0, 256, 128);
+  c.fillStyle = '#b388ff'; c.textAlign = 'center';
+  c.font = 'bold 64px sans-serif'; c.fillText(kmh + ' km/h', 128, 76);
+  c.font = 'bold 26px sans-serif'; c.fillText('BLIXT X', 128, 116);
+  meterTex.needsUpdate = true;
+}
+
+let heading = 0, speed = 0, vy = 0, air = false, score = 0;
+// Red flash when you crash
+const flash = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8),
+  new THREE.MeshBasicMaterial({ color: 0x990000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false }));
+flash.renderOrder = 10;
+camera.add(flash);
+let fall = 0;
+const FALL = 2.5;
+function crash() {
+  fall = FALL;
+  whip = spin = full = 0;
+  done = [];
+  show('You fell!');
+  for (const hand of ['left', 'right']) {
+    pad(hand)?.hapticActuators?.[0]?.pulse(1, 300);
+  }
+}
+// The scooter flies off and tips over. The view sinks gently to avoid motion sickness.
+function falling(dt) {
+  fall -= dt;
+  const t = FALL - Math.max(fall, 0);
+  const k = Math.min(t / 0.7, 1);
+  scooter.position.set(k * 0.9, Math.abs(Math.sin(k * Math.PI * 2)) * 0.35 * (1 - k), -k * 1.6);
+  scooter.rotation.set(0, k * 2.3, -k * Math.PI / 2);
+  body.position.y = -0.7 * Math.min(t / 0.5, 1) * Math.min(Math.max(fall, 0) / 0.8, 1);
+  flash.material.opacity = 0.5 * Math.max(1 - t / 0.8, 0);
+  if (fall <= 0) {
+    scooter.position.set(0, 0, 0);
+    scooter.rotation.set(0, 0, 0);
+    deck.rotation.y = bar.rotation.y = 0;
+    body.position.y = 0;
+    show('Back up! Score: ' + score);
+  }
+}
+
+let whip = 0, spin = 0, full = 0, done = [], bWas = false, sideWas = false, upWas = false, centered = false;
+
+// Coins
+const coins = [];
+for (let i = 0; i < 30; i++) {
+  const c = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.08, 8, 20), new THREE.MeshBasicMaterial({ color: 0xffd700 }));
+  const along = -50 + (i % 10) * 11, lane = [-10, 10, 30][Math.floor(i / 10)];
+  c.position.set(i % 2 ? along : lane, 1, i % 2 ? lane : along);
+  scene.add(c);
+  coins.push(c);
+}
+
+function pad(hand) {
+  for (const s of renderer.xr.getSession().inputSources) {
+    if (s.handedness === hand && s.gamepad) return s.gamepad;
+  }
+  return null;
+}
+
+function update(dt) {
+  sun.position.set(rig.position.x + 12, 25, rig.position.z + 8);
+  sun.target.position.copy(rig.position);
+  if (fall > 0) {
+    falling(dt);
+    const floor = ground(rig.position.x, rig.position.z);
+    rig.position.y = Math.max(floor, rig.position.y - 4 * dt);
+    speed = 0; vy = 0; air = false;
+    return;
+  }
+  const L = pad('left'), R = pad('right');
+  const gas = R?.buttons[0]?.value || 0;
+  const brake = L?.buttons[0]?.value || 0;
+  const steer = L?.axes[2] || 0;
+  const jump = R?.buttons[4]?.pressed;
+  const b = !!R?.buttons[5]?.pressed;
+  const side = Math.abs(R?.axes[2] || 0) > 0.7;
+  const up = (R?.axes[3] || 0) < -0.7;
+
+  if (!centered || L?.buttons[4]?.pressed) {
+    if (camera.position.y > 0.1) {
+      body.position.set(-camera.position.x, 0, -camera.position.z);
+      centered = true;
+    }
+  }
+
+  if (!air) speed += gas * 7 * dt;
+  speed -= (brake * 12 + 0.8) * dt;
+  speed = THREE.MathUtils.clamp(speed, 0, 14);
+  if (Math.abs(steer) > 0.15) heading -= steer * 1.6 * dt;
+
+  const p = rig.position;
+  let nx = p.x - Math.sin(heading) * speed * dt;
+  let nz = p.z - Math.cos(heading) * speed * dt;
+  const hit = houses.some(h => Math.abs(nx - h.x) < h.r && Math.abs(nz - h.z) < h.r)
+    || Math.abs(nx) > HALF - 1 || Math.abs(nz) > HALF - 1
+    || (!air && ground(nx, nz) - p.y > 0.4)
+    || (air && ground(nx, nz) - p.y > 0.4);
+  if (hit) { if (speed > 6) crash(); speed = 0; nx = p.x; nz = p.z; }
+  const g = ground(nx, nz);
+
+  if (!air) {
+    const rise = (g - p.y) / dt;
+    if (jump) { air = true; vy = Math.max(rise, 0) + 4; }
+    else if (p.y - g > 0.15) { air = true; }
+    else { vy = Math.max(rise, 0); p.y = g; }
+  }
+  if (air) {
+    vy -= 9.8 * dt;
+    p.y += vy * dt;
+    if (b && !bWas && whip <= 0) { whip = Math.PI * 2; done.push('Tailwhip'); }
+    if (side && !sideWas && spin <= 0) { spin = Math.PI * 2; done.push('Barspin'); }
+    if (up && !upWas && full <= 0) { full = Math.PI * 2; done.push('360'); }
+  }
+  bWas = b; sideWas = side; upWas = up;
+
+  if (whip > 0) { const a = Math.min(whip, 11 * dt); whip -= a; deck.rotation.y += a; }
+  if (spin > 0) { const a = Math.min(spin, 13 * dt); spin -= a; bar.rotation.y += a; }
+  if (full > 0) { const a = Math.min(full, 9 * dt); full -= a; scooter.rotation.y += a; }
+
+  if (air && p.y <= g && vy <= 0) {
+    air = false; p.y = g; vy = 0;
+    if (whip > 0 || spin > 0 || full > 0) {
+      crash();
+    } else if (done.length) {
+      const got = done.length * done.length * 100;
+      score += got;
+      show(done.at(-1) + ' +' + got + ' = ' + score);
+    }
+    if (fall <= 0) deck.rotation.y = bar.rotation.y = scooter.rotation.y = 0;
+    done = [];
+  }
+  p.x = nx; p.z = nz;
+  if (wasAir && !air) dipSpeed = -0.7;
+  wasAir = air;
+  dipSpeed += (-180 * dip - 14 * dipSpeed) * dt;
+  dip += dipSpeed * dt;
+  if (fall <= 0) scooter.position.y = dip;
+  meterShow(Math.round(speed * 3.6));
+  for (const c of coins) {
+    c.rotation.y += 3 * dt;
+    if (c.visible && Math.hypot(c.position.x - p.x, c.position.z - p.z) < 1 && Math.abs(c.position.y - p.y - 0.8) < 1.5) {
+      c.visible = false;
+      score += 50;
+      show('Coin! Score: ' + score);
+    }
+  }
+  rig.rotation.y = heading;
+}
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (renderer.xr.isPresenting && dt > 0) update(dt);
+  else {
+    // Preview on the phone
+    rig.rotation.y += dt * 0.2;
+    centered = false;
+  }
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
