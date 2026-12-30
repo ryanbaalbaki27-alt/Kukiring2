@@ -14,12 +14,13 @@
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.xr.setFramebufferScaleFactor(0.9);
+renderer.xr.setFoveation(1);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
@@ -29,10 +30,6 @@ scene.background = new THREE.Color(0x87ceeb);
 scene.fog = new THREE.Fog(0x87ceeb, 40, 140);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 1.3));
 const sun = new THREE.DirectionalLight(0xfff1dd, 2);
-sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 80 });
-sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun, sun.target);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 300);
 camera.position.set(0, 1.6, 0);
@@ -53,7 +50,8 @@ function box(parent, w, h, d, color, x, y, z) {
 
 // The city
 const HALF = 60;
-function noise(base, spread, repeat) {
+const noiseCache = {};
+function noiseCanvas(base, spread) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -63,7 +61,10 @@ function noise(base, spread, repeat) {
     g.fillStyle = `rgba(${v},${v},${v},${Math.random() * spread})`;
     g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
   }
-  const t = new THREE.CanvasTexture(c);
+  return c;
+}
+function noise(base, spread, repeat) {
+  const t = new THREE.CanvasTexture(noiseCache[base] ||= noiseCanvas(base, spread));
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
@@ -73,6 +74,7 @@ const street = box(scene, 120, 0.2, 120, 0xffffff, 0, -0.1, 0);
 street.material.map = noise('#4a4a4d', 0.25, 30);
 box(scene, 260, 0.1, 260, 0x55703f, 0, -0.3, 0);
 const houses = [];
+const poles = [];
 function cyl(parent, r1, r2, h, color, x, y, z) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }));
   m.position.set(x, y, z);
@@ -140,6 +142,7 @@ for (let x = -40; x <= 40; x += 20) {
     cyl(scene, 0.07, 0.1, 4, 0x333333, x + 5.5, 2, z - 5.5);
     box(scene, 0.4, 0.2, 0.4, 0xfff3b0, x + 5.5, 4.05, z - 5.5);
     houses.push({ x, z, r: 4.9 });
+    poles.push({ x: x - 5.5, z: z + 5.5 }, { x: x + 5.5, z: z + 5.5 }, { x: x + 5.5, z: z - 5.5 });
     n++;
   }
 }
@@ -176,6 +179,7 @@ for (const x of [-5, 5]) {
   box(scene, 0.5, 0.1, 1.8, 0x8a5a2b, x * 0.8, 0.45, 0);
   box(scene, 0.1, 0.5, 1.8, 0x8a5a2b, x * 0.85, 0.75, 0);
   cyl(scene, 0.25, 0.22, 0.8, 0x335544, x * 0.8, 0.4, 1.6);
+  for (const z of [-5, -0.6, 0, 0.6, 1.6, 5]) poles.push({ x: Math.abs(z) === 5 ? x : x * 0.8, z });
 }
 
 // Clouds and buildings far away
@@ -192,6 +196,33 @@ for (let i = 0; i < 40; i++) {
   const angle = i / 40 * Math.PI * 2, h = 10 + (i * 13) % 18;
   box(scene, 8, h, 8, 0x7d8a99, Math.cos(angle) * 85, h / 2, Math.sin(angle) * 85).castShadow = false;
 }
+
+// Merge everything that never moves, so the headset has far less to draw
+function mergeCity() {
+  const groups = new Map();
+  const originals = scene.children.filter(o => o.isMesh && !o.isInstancedMesh);
+  for (const m of originals) {
+    m.updateMatrix();
+    const mat = m.material;
+    const map = mat.map;
+    const key = mat.isMeshBasicMaterial ? mat.uuid : mat.color.getHex() + '|' + (map ? map.image.id || (map.image.id = THREE.MathUtils.generateUUID()) : '');
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    if (map) {
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * map.repeat.x, uv.getY(i) * map.repeat.y);
+    }
+    g.applyMatrix4(m.matrix);
+    if (!groups.has(key)) groups.set(key, { mat, list: [] });
+    groups.get(key).list.push(g);
+  }
+  for (const { mat, list } of groups.values()) {
+    if (mat.map) mat.map.repeat.set(1, 1);
+    const material = mat.isMeshBasicMaterial ? mat : new THREE.MeshLambertMaterial({ color: mat.color, map: mat.map });
+    scene.add(new THREE.Mesh(mergeGeometries(list), material));
+  }
+  scene.remove(...originals);
+}
+mergeCity();
 
 // Ramps: you ride up in direction dir
 const ramps = [];
@@ -247,10 +278,6 @@ cyl(bar, 0.02, 0.02, 0.56, 0x222222, 0, 1.07, 0).rotation.z = Math.PI / 2;
 for (const x of [-0.24, 0.24]) cyl(bar, 0.03, 0.03, 0.12, 0x111111, x, 1.07, 0).rotation.z = Math.PI / 2;
 const lampBox = box(bar, 0.1, 0.07, 0.04, 0xffffee, 0, 0.9, -0.06);
 lampBox.material.emissive.set(0xffffcc);
-const beam = new THREE.SpotLight(0xffffdd, 6, 12, 0.5, 0.5);
-beam.position.set(0, 0.9, -0.1);
-beam.target.position.set(0, 0, -4);
-bar.add(beam, beam.target);
 // Suspension
 for (const x of [-0.07, 0.07]) cyl(bar, 0.018, 0.018, 0.22, 0x8844ff, x, 0.25, 0);
 wheel(bar, 0);
@@ -379,12 +406,29 @@ function update(dt) {
   const p = rig.position;
   let nx = p.x - Math.sin(heading) * speed * dt;
   let nz = p.z - Math.cos(heading) * speed * dt;
+  const inCar = (c, x, z) => Math.abs(x - c.x) < 2 && Math.abs(z - c.z) < 1.1;
+  const landedOn = p.y < 1.2 && cars.find(c => inCar(c, p.x, p.z));
+  if (landedOn) {
+    // Came down on a car: fall off beside it instead of getting stuck
+    nx = p.x;
+    nz = landedOn.z + (p.z < landedOn.z ? -1.4 : 1.4);
+    crash();
+    p.x = nx; p.z = nz;
+    return;
+  }
   const hit = houses.some(h => Math.abs(nx - h.x) < h.r && Math.abs(nz - h.z) < h.r)
-    || (p.y < 1.2 && cars.some(c => Math.abs(nx - c.x) < 2 && Math.abs(nz - c.z) < 1.1))
+    || (p.y < 1.2 && cars.some(c => inCar(c, nx, nz)))
+    || poles.some(o => {
+      const d = Math.hypot(nx - o.x, nz - o.z);
+      return p.y < 2 && d < 0.45 && d < Math.hypot(p.x - o.x, p.z - o.z);
+    })
     || Math.abs(nx) > HALF - 1 || Math.abs(nz) > HALF - 1
-    || (!air && ground(nx, nz) - p.y > 0.4)
-    || (air && ground(nx, nz) - p.y > 0.4);
-  if (hit) { if (speed > 6) crash(); speed = 0; nx = p.x; nz = p.z; }
+    || ground(nx, nz) - p.y > 0.4;
+  if (hit) {
+    const hard = speed > 6;
+    speed = 0; nx = p.x; nz = p.z;
+    if (hard) { crash(); return; }
+  }
   const g = ground(nx, nz);
 
   if (!air) {
@@ -433,6 +477,7 @@ function update(dt) {
       show('Coin! Score: ' + score);
     }
   }
+  if (coins.every(c => !c.visible)) coins.forEach(c => c.visible = true);
   rig.rotation.y = heading;
 }
 
