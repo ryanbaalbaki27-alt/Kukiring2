@@ -10,7 +10,7 @@
 </script>
 </head>
 <body>
-<div id="info">Scooter City. Hold both side grip buttons to hold the handlebar. While holding: twist your right hand back (or right trigger) for gas, move your hands to steer, lift both for a wheelie. Left trigger: brake. A: jump. In the air: B = tailwhip, right stick sideways = barspin, right stick up = 360. X: recenter.</div>
+<div id="info">Scooter City. Hold your controllers like a handlebar and squeeze both side grip buttons to grab it. While holding: twist your right hand back (or right trigger) for gas, move your hands to steer. X: wheelie. Left trigger: brake. A: jump. In the air: B = tailwhip, right stick sideways = barspin, right stick up = 360.</div>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -552,13 +552,13 @@ function falling(dt) {
   const k = Math.min(t / 0.7, 1);
   scooter.position.set(k * 0.9, Math.abs(Math.sin(k * Math.PI * 2)) * 0.35 * (1 - k), -k * 1.6);
   scooter.rotation.set(0, k * 2.3, -k * Math.PI / 2);
-  body.position.y = -0.7 * Math.min(t / 0.5, 1) * Math.min(Math.max(fall, 0) / 0.8, 1);
+  body.position.y = seatY - 0.7 * Math.min(t / 0.5, 1) * Math.min(Math.max(fall, 0) / 0.8, 1);
   flash.material.opacity = 0.5 * Math.max(1 - t / 0.8, 0);
   if (fall <= 0) {
     scooter.position.set(0, 0, 0);
     scooter.rotation.set(0, 0, 0);
     deck.rotation.y = bar.rotation.y = 0;
-    body.position.y = 0;
+    body.position.y = seatY;
     show('Back up! Score: ' + score);
   }
 }
@@ -612,6 +612,19 @@ for (const i of [0, 1]) {
   grip.addEventListener('disconnected', e => delete grips[e.data.handedness]);
   body.add(grip);
 }
+let seatY = 0, aligned = false;
+const UP = new THREE.Vector3(0, 1, 0);
+function alignToHands() {
+  const l = grips.left, r = grips.right;
+  if (!l || !r) return false;
+  const dx = r.position.x - l.position.x, dz = r.position.z - l.position.z;
+  if (Math.hypot(dx, dz) < 0.1) return false;
+  body.rotation.y = -Math.atan2(-dz, dx);
+  const mid = l.position.clone().add(r.position).multiplyScalar(0.5).applyAxisAngle(UP, body.rotation.y);
+  seatY = THREE.MathUtils.clamp(1.07 - mid.y, -0.5, 0.6);
+  body.position.set(-mid.x, seatY, -0.45 - mid.z);
+  return true;
+}
 function placeHands(holding) {
   for (const [name, side] of [['left', -1], ['right', 1]]) {
     const hand = myHands[name], grip = grips[name];
@@ -632,18 +645,19 @@ let neutral = null, wheelie = 0, wheelieTime = 0;
 const twist = new THREE.Euler();
 function readHands(recalibrate) {
   const l = grips.left, r = grips.right;
-  if (!l || !r || !recalibrate.holding) { neutral = null; return { gas: 0, steer: 0, lift: 0 }; }
+  if (!l || !r || !recalibrate.holding) { neutral = null; return { gas: 0, steer: 0 }; }
   twist.setFromQuaternion(r.quaternion, 'YXZ');
-  const y = (l.position.y + r.position.y) / 2;
-  if (!neutral || recalibrate.reset) neutral = { pitch: twist.x, y };
+  if (!neutral) neutral = { pitch: twist.x, angle: null };
   const dx = r.position.x - l.position.x, dz = r.position.z - l.position.z;
   const apart = Math.hypot(dx, dz);
-  let steer = apart > 0.15 && apart < 1 ? Math.atan2(-dz, dx) : 0;
+  const angle = Math.atan2(-dz, dx);
+  if (neutral.angle === null) neutral.angle = angle;
+  const turned = angle - neutral.angle;
+  let steer = apart > 0.1 && apart < 1 ? Math.atan2(Math.sin(turned), Math.cos(turned)) : 0;
   steer = Math.sign(steer) * Math.max(Math.abs(steer) - 0.1, 0);
   return {
     gas: THREE.MathUtils.clamp((twist.x - neutral.pitch - 0.15) / 0.6, 0, 1),
-    steer: THREE.MathUtils.clamp(steer, -0.8, 0.8),
-    lift: y - neutral.y
+    steer: THREE.MathUtils.clamp(steer, -0.8, 0.8)
   };
 }
 
@@ -668,8 +682,10 @@ function update(dt) {
   const L = pad('left'), R = pad('right');
   const holding = { left: (L?.buttons[1]?.value || 0) > 0.5, right: (R?.buttons[1]?.value || 0) > 0.5 };
   const both = holding.left && holding.right;
+  if (!both) aligned = false;
+  else if (!aligned) aligned = alignToHands();
   placeHands(holding);
-  const hands = readHands({ holding: both, reset: L?.buttons[4]?.pressed });
+  const hands = readHands({ holding: both });
   const gas = both ? Math.max(R?.buttons[0]?.value || 0, hands.gas) : 0;
   const brake = L?.buttons[0]?.value || 0;
   const steer = L?.axes[2] || 0;
@@ -678,7 +694,7 @@ function update(dt) {
   const side = Math.abs(R?.axes[2] || 0) > 0.7;
   const up = (R?.axes[3] || 0) < -0.7;
 
-  if (!centered || L?.buttons[4]?.pressed) {
+  if (!centered) {
     if (camera.position.y > 0.1) {
       body.position.set(-camera.position.x, 0, -camera.position.z);
       centered = true;
@@ -752,7 +768,7 @@ function update(dt) {
   dipSpeed += (-180 * dip - 14 * dipSpeed) * dt;
   dip += dipSpeed * dt;
   // Wheelie: the scooter tilts around the back wheel, your view stays level
-  const lifting = !air && speed > 2 && hands.lift > 0.12;
+  const lifting = !air && speed > 0.5 && !!L?.buttons[4]?.pressed;
   wheelie += ((lifting ? 0.55 : 0) - wheelie) * Math.min(1, 7 * dt);
   if (lifting) {
     wheelieTime += dt;
