@@ -10,7 +10,7 @@
 </script>
 </head>
 <body>
-<div id="info">Scooter City. Hold both controllers like handlebars and press X. Twist your right hand back: gas. Move your hands like a handlebar: steer. Lift both hands: wheelie. Left trigger: brake. A: jump. In the air: B = tailwhip, right stick sideways = barspin, right stick up = 360.</div>
+<div id="info">Scooter City. Hold both side grip buttons to hold the handlebar. While holding: twist your right hand back (or right trigger) for gas, move your hands to steer, lift both for a wheelie. Left trigger: brake. A: jump. In the air: B = tailwhip, right stick sideways = barspin, right stick up = 360. X: recenter.</div>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -82,13 +82,54 @@ function cyl(parent, r1, r2, h, color, x, y, z) {
   parent.add(m);
   return m;
 }
-const win = document.createElement('canvas');
-win.width = win.height = 64;
-const wc = win.getContext('2d');
-wc.fillStyle = '#fff'; wc.fillRect(0, 0, 64, 64);
-wc.fillStyle = '#555'; wc.fillRect(14, 10, 36, 44);
-wc.fillStyle = '#9fc4e0'; wc.fillRect(17, 13, 30, 38);
-wc.fillStyle = '#555'; wc.fillRect(31, 13, 2, 38);
+// Four kinds of facade, each tile is two floors with two windows each
+function facade(wall, mortar, frame, brick) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = wall; g.fillRect(0, 0, 256, 256);
+  if (brick) {
+    for (let y = 0; y < 256; y += 8) {
+      for (let x = (y / 8) % 2 ? -8 : 0; x < 256; x += 16) {
+        g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,220,190'},${Math.random() * 0.18})`;
+        g.fillRect(x, y, 15, 7);
+      }
+      g.fillStyle = mortar; g.fillRect(0, y + 7, 256, 1);
+    }
+  }
+  for (let i = 0; i < 4000; i++) {
+    g.fillStyle = `rgba(0,0,0,${Math.random() * 0.1})`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+  for (const x of [34, 162]) {
+    for (const y of [26, 154]) {
+      g.fillStyle = frame; g.fillRect(x - 5, y - 5, 70, 88);
+      const glass = g.createLinearGradient(x, y, x + 60, y + 78);
+      const lit = Math.random() < 0.25;
+      glass.addColorStop(0, lit ? '#ffe7a8' : '#8fb4cf');
+      glass.addColorStop(1, lit ? '#d99a45' : '#1d2b3a');
+      g.fillStyle = glass; g.fillRect(x, y, 60, 78);
+      g.fillStyle = frame; g.fillRect(x + 28, y, 4, 78); g.fillRect(x, y + 26, 60, 4);
+      g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x - 9, y + 83, 78, 6);
+      g.fillStyle = '#cfc8bc'; g.fillRect(x - 9, y + 78, 78, 6);
+    }
+  }
+  return c;
+}
+const facades = [
+  facade('#9a4a36', '#c9b8a6', '#eee8dc', true),
+  facade('#d9c29c', '', '#5a4636', false),
+  facade('#8f9498', '', '#2f3438', false),
+  facade('#b98a5e', '#d8cbb8', '#f2efe8', true)
+];
+function paintHouse(mesh, i, across, floors) {
+  const t = new THREE.CanvasTexture(facades[i % facades.length]);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  t.repeat.set(across, floors);
+  mesh.material.map = t;
+}
 const stripes = [];
 for (let i = -50; i <= 50; i += 4) {
   for (const lane of [-30, -10, 10, 30]) {
@@ -118,12 +159,12 @@ for (let x = -40; x <= 40; x += 20) {
   for (let z = -40; z <= 40; z += 20) {
     if (x === 0 && z === 0) continue;
     const h = 6 + (n * 7) % 11;
-    const t = new THREE.CanvasTexture(win);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(4, Math.round(h / 2));
-    const house = box(scene, 9, h, 9, colors[n % colors.length], x, h / 2, z);
-    house.material.map = t;
+    const house = box(scene, 9, h, 9, 0xffffff, x, h / 2, z);
+    paintHouse(house, n, 2, Math.max(1, Math.round(h / 6)));
+    // Stone base, ledges, cornice and drain pipes
+    box(scene, 9.15, 0.18, 9.15, 0xb9b2a6, x, 3.4, z);
+    box(scene, 9.7, 0.25, 9.7, 0xb9b2a6, x, h - 0.15, z);
+    for (const dx of [-4.55, 4.55]) box(scene, 0.12, h, 0.12, 0x4a4d50, x + dx, h / 2, z + 4.55);
     box(scene, 9.4, 0.3, 9.4, 0x444444, x, h + 0.15, z);
     const walk = box(scene, 12, 0.03, 12, 0xffffff, x, 0.015, z);
     walk.material.map = noise('#a9a59d', 0.3, 6);
@@ -146,24 +187,6 @@ for (let x = -40; x <= 40; x += 20) {
     n++;
   }
 }
-
-// Parked cars
-const cars = [];
-function car(x, z, color) {
-  box(scene, 3.4, 0.55, 1.5, color, x, 0.6, z);
-  box(scene, 1.8, 0.5, 1.4, color, x - 0.2, 1.1, z);
-  box(scene, 1.6, 0.34, 1.42, 0x223344, x - 0.2, 1.13, z);
-  for (const dx of [-1.1, 1.1]) {
-    for (const dz of [-0.72, 0.72]) {
-      cyl(scene, 0.33, 0.33, 0.22, 0x111111, x + dx, 0.33, z + dz).rotation.x = Math.PI / 2;
-    }
-  }
-  box(scene, 0.06, 0.14, 1.2, 0xfff3b0, x + 1.71, 0.65, z);
-  box(scene, 0.06, 0.14, 1.2, 0xaa1111, x - 1.71, 0.65, z);
-  cars.push({ x, z });
-}
-[[-40, -33], [-20, -47], [20, -33], [40, -7], [-40, 13], [-20, 7], [20, 27], [40, 33], [0, -27], [0, 33]]
-  .forEach(([x, z], i) => car(x, z, [0xc0392b, 0x2c5aa0, 0xeeeeee, 0x222222, 0x777f87][i % 5]));
 
 // Park in the middle
 const lawn = box(scene, 12, 0.02, 12, 0xffffff, 0, 0.005, 0);
@@ -194,7 +217,8 @@ for (let i = 0; i < 36; i++) {
 }
 for (let i = 0; i < 40; i++) {
   const angle = i / 40 * Math.PI * 2, h = 10 + (i * 13) % 18;
-  box(scene, 8, h, 8, 0x7d8a99, Math.cos(angle) * 85, h / 2, Math.sin(angle) * 85).castShadow = false;
+  const far = box(scene, 8, h, 8, 0xffffff, Math.cos(angle) * 85, h / 2, Math.sin(angle) * 85);
+  paintHouse(far, i, 2, Math.round(h / 6));
 }
 
 // Shop signs
@@ -349,16 +373,6 @@ function place(mesh, i, x, y, z) {
   mesh.setMatrixAt(i, helper.matrix);
   mesh.instanceMatrix.needsUpdate = true;
 }
-const traffic = [];
-[-27, -7, 13, 33].forEach((x, i) => {
-  const dir = i % 2 ? -1 : 1;
-  traffic.push({ x, z: -40 + i * 17, dir }, { x, z: 15 + i * 9, dir });
-});
-const carBody = instanced(new THREE.BoxGeometry(1.5, 0.6, 3.4), traffic.length, 0xffffff);
-const carTop = instanced(new THREE.BoxGeometry(1.4, 0.55, 1.8), traffic.length, 0x223344);
-const carWheels = instanced(new THREE.BoxGeometry(1.6, 0.5, 0.55), traffic.length * 2, 0x111111);
-traffic.forEach((c, i) => carBody.setColorAt(i, new THREE.Color([0xe63946, 0xffb703, 0x2a9d8f, 0xf1faee][i % 4])));
-
 const people = [];
 for (let i = 0; i < 12; i++) {
   const h = houses[i * 2];
@@ -370,14 +384,6 @@ const heads = instanced(new THREE.SphereGeometry(0.17, 10, 8), people.length, 0x
 people.forEach((_, i) => torsos.setColorAt(i, new THREE.Color([0xd62828, 0x3a86ff, 0x8338ec, 0x06d6a0][i % 4])));
 
 function moveTown(dt) {
-  traffic.forEach((c, i) => {
-    c.z += c.dir * 6 * dt;
-    if (Math.abs(c.z) > HALF - 3) c.z = -c.dir * (HALF - 3);
-    place(carBody, i, c.x, 0.65, c.z);
-    place(carTop, i, c.x, 1.2, c.z - c.dir * 0.2);
-    place(carWheels, i * 2, c.x, 0.3, c.z - 1.1);
-    place(carWheels, i * 2 + 1, c.x, 0.3, c.z + 1.1);
-  });
   people.forEach((o, i) => {
     o.t += dt * 0.35;
     o.x = o.home + Math.sin(o.t) * 4;
@@ -569,25 +575,67 @@ for (let i = 0; i < 30; i++) {
   coins.push(c);
 }
 
+// Hands with palm, fingers, thumb and sleeve. The handlebar runs along x.
+const skin = new THREE.MeshStandardMaterial({ color: 0xd9a47f, roughness: 0.7 });
+const nail = new THREE.MeshStandardMaterial({ color: 0xe8bfae, roughness: 0.4 });
+const sleeve = new THREE.MeshStandardMaterial({ color: 0x23262e, roughness: 0.9 });
+function makeHand(side) {
+  const hand = new THREE.Group();
+  function part(geo, material, x, y, z) {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    hand.add(m);
+    return m;
+  }
+  part(new THREE.SphereGeometry(0.043, 16, 12), skin, 0, 0.032, 0.035).scale.set(1.05, 0.55, 1.15);
+  for (let k = 0; k < 4; k++) {
+    const x = (k - 1.5) * 0.021, r = k === 0 || k === 3 ? 0.009 : 0.0105;
+    const finger = part(new THREE.TorusGeometry(0.031, r, 8, 18, Math.PI * 1.35), skin, x, 0, 0);
+    finger.rotation.set(0, -Math.PI / 2, 0);
+    finger.rotateZ(Math.PI * 0.2);
+    part(new THREE.SphereGeometry(r * 0.75, 8, 6), nail, x, -0.027, 0.018);
+  }
+  const thumb = part(new THREE.CapsuleGeometry(0.012, 0.045, 4, 10), skin, -side * 0.048, -0.006, 0.028);
+  thumb.rotation.set(1.1, 0, -side * 0.5);
+  part(new THREE.CylinderGeometry(0.026, 0.031, 0.07, 14), skin, side * 0.004, 0.038, 0.1).rotation.x = Math.PI / 2 - 0.15;
+  part(new THREE.CylinderGeometry(0.036, 0.047, 0.2, 14), sleeve, side * 0.01, 0.06, 0.225).rotation.x = Math.PI / 2 - 0.18;
+  return hand;
+}
+// side: -1 = left, 1 = right
+const myHands = { left: makeHand(-1), right: makeHand(1) };
+
 // Your hands on the handlebar
 const grips = {};
 for (const i of [0, 1]) {
   const grip = renderer.xr.getControllerGrip(i);
-  const glove = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), new THREE.MeshLambertMaterial({ color: 0xe8b894 }));
-  glove.scale.set(1, 0.8, 1.3);
-  grip.add(glove);
   grip.addEventListener('connected', e => grips[e.data.handedness] = grip);
   grip.addEventListener('disconnected', e => delete grips[e.data.handedness]);
   body.add(grip);
+}
+function placeHands(holding) {
+  for (const [name, side] of [['left', -1], ['right', 1]]) {
+    const hand = myHands[name], grip = grips[name];
+    hand.visible = !!grip;
+    if (!grip) continue;
+    if (holding[name] && spin <= 0 && fall <= 0) {
+      if (hand.parent !== bar) bar.add(hand);
+      hand.position.set(side * 0.24, 1.07, 0);
+      hand.rotation.set(0, 0, 0);
+    } else {
+      if (hand.parent !== grip) grip.add(hand);
+      hand.position.set(0, 0, 0);
+      hand.rotation.set(0, -side * Math.PI / 2, 0);
+    }
+  }
 }
 let neutral = null, wheelie = 0, wheelieTime = 0;
 const twist = new THREE.Euler();
 function readHands(recalibrate) {
   const l = grips.left, r = grips.right;
-  if (!l || !r) return { gas: 0, steer: 0, lift: 0 };
+  if (!l || !r || !recalibrate.holding) { neutral = null; return { gas: 0, steer: 0, lift: 0 }; }
   twist.setFromQuaternion(r.quaternion, 'YXZ');
   const y = (l.position.y + r.position.y) / 2;
-  if (!neutral || recalibrate) neutral = { pitch: twist.x, y };
+  if (!neutral || recalibrate.reset) neutral = { pitch: twist.x, y };
   const dx = r.position.x - l.position.x, dz = r.position.z - l.position.z;
   const apart = Math.hypot(dx, dz);
   let steer = apart > 0.15 && apart < 1 ? Math.atan2(-dz, dx) : 0;
@@ -611,14 +659,18 @@ function update(dt) {
   sun.target.position.copy(rig.position);
   if (fall > 0) {
     falling(dt);
+    placeHands({});
     const floor = ground(rig.position.x, rig.position.z);
     rig.position.y = Math.max(floor, rig.position.y - 4 * dt);
     speed = 0; vy = 0; air = false;
     return;
   }
   const L = pad('left'), R = pad('right');
-  const hands = readHands(L?.buttons[4]?.pressed);
-  const gas = Math.max(R?.buttons[0]?.value || 0, hands.gas);
+  const holding = { left: (L?.buttons[1]?.value || 0) > 0.5, right: (R?.buttons[1]?.value || 0) > 0.5 };
+  const both = holding.left && holding.right;
+  placeHands(holding);
+  const hands = readHands({ holding: both, reset: L?.buttons[4]?.pressed });
+  const gas = both ? Math.max(R?.buttons[0]?.value || 0, hands.gas) : 0;
   const brake = L?.buttons[0]?.value || 0;
   const steer = L?.axes[2] || 0;
   const jump = R?.buttons[4]?.pressed;
@@ -642,18 +694,7 @@ function update(dt) {
   const p = rig.position;
   let nx = p.x - Math.sin(heading) * speed * dt;
   let nz = p.z - Math.cos(heading) * speed * dt;
-  const inCar = (c, x, z) => Math.abs(x - c.x) < 2 && Math.abs(z - c.z) < 1.1;
-  const landedOn = p.y < 1.2 && cars.find(c => inCar(c, p.x, p.z));
-  if (landedOn) {
-    // Came down on a car: fall off beside it instead of getting stuck
-    nx = p.x;
-    nz = landedOn.z + (p.z < landedOn.z ? -1.4 : 1.4);
-    crash();
-    p.x = nx; p.z = nz;
-    return;
-  }
   const hit = houses.some(h => Math.abs(nx - h.x) < h.r && Math.abs(nz - h.z) < h.r)
-    || (p.y < 1.2 && cars.some(c => inCar(c, nx, nz)))
     || poles.some(o => {
       const d = Math.hypot(nx - o.x, nz - o.z);
       return p.y < 2 && d < 0.45 && d < Math.hypot(p.x - o.x, p.z - o.z);
@@ -666,13 +707,6 @@ function update(dt) {
     if (hard) { crash(); return; }
   }
   const g = ground(nx, nz);
-  const hitBy = p.y < 1.3 && traffic.find(c => Math.abs(nx - c.x) < 1.1 && Math.abs(nz - c.z) < 2.1);
-  if (hitBy) {
-    p.x = hitBy.x - 1.8;
-    speed = 0;
-    crash();
-    return;
-  }
   if (p.y < 1.5 && people.some(o => {
     const d = Math.hypot(nx - o.x, nz - o.z);
     return d < 0.6 && d < Math.hypot(p.x - o.x, p.z - o.z);
