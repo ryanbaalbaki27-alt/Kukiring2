@@ -197,6 +197,46 @@ for (let i = 0; i < 40; i++) {
   box(scene, 8, h, 8, 0x7d8a99, Math.cos(angle) * 85, h / 2, Math.sin(angle) * 85).castShadow = false;
 }
 
+// Shop signs
+const signs = ['PIZZA', 'KIOSK', 'CAFE', 'SCOOTERS', 'GYM'].map((name, i) => {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = ['#c0392b', '#1f6f43', '#6b3f22', '#4a2a8a', '#1d4e89'][i];
+  g.fillRect(0, 0, 256, 64);
+  g.fillStyle = '#fff'; g.font = 'bold 38px sans-serif'; g.textAlign = 'center';
+  g.fillText(name, 128, 46);
+  return c;
+});
+houses.forEach((h, i) => {
+  const sign = box(scene, 3.2, 0.8, 0.1, 0xffffff, h.x, 3.2, h.z + 4.58);
+  sign.material.map = new THREE.CanvasTexture(signs[i % signs.length]);
+  sign.material.map.colorSpace = THREE.SRGBColorSpace;
+  // Planters and a fire hydrant on the pavement
+  for (const dx of [-2.2, 2.2]) {
+    box(scene, 0.8, 0.4, 0.4, 0x6e6a64, h.x + dx, 0.2, h.z + 4.9);
+    box(scene, 0.7, 0.25, 0.3, 0x3f8f3a, h.x + dx, 0.5, h.z + 4.9);
+  }
+  cyl(scene, 0.14, 0.17, 0.6, 0xc0261c, h.x - 5.6, 0.3, h.z);
+  poles.push({ x: h.x - 5.6, z: h.z });
+});
+
+// Traffic lights at the crossings
+for (const cx of [-30, -10, 10, 30]) {
+  for (const cz of [-30, -10, 10, 30]) {
+    const x = cx + 4.5, z = cz + 4.5;
+    cyl(scene, 0.07, 0.09, 3.2, 0x222222, x, 1.6, z);
+    box(scene, 0.3, 0.8, 0.3, 0x111111, x, 3.4, z);
+    [0xff3b30, 0xffcc00, 0x34c759].forEach((color, i) => box(scene, 0.16, 0.16, 0.06, color, x, 3.65 - i * 0.25, z - 0.17));
+    poles.push({ x, z });
+  }
+}
+
+// A tall tower so you can find your way
+cyl(scene, 2, 3.5, 45, 0xb8c4cc, 0, 22, -75);
+cyl(scene, 6, 4, 4, 0x8844ff, 0, 46, -75);
+cyl(scene, 0.2, 0.4, 12, 0xdddddd, 0, 54, -75);
+
 // Merge everything that never moves, so the headset has far less to draw
 function mergeCity() {
   const groups = new Map();
@@ -226,8 +266,8 @@ mergeCity();
 
 // Ramps: you ride up in direction dir
 const ramps = [];
-function ramp(x, z, dir) {
-  const W = 3, L = 4, H = 1.2;
+function ramp(x, z, dir, H = 1.2, L = 4) {
+  const W = 3;
   const s = new THREE.Shape();
   s.moveTo(0, 0); s.lineTo(L, 0); s.lineTo(L, H); s.closePath();
   const g = new THREE.ExtrudeGeometry(s, { depth: W, bevelEnabled: false });
@@ -244,6 +284,77 @@ ramp(-10, 0, Math.PI);
 ramp(0, 10, -Math.PI / 2);
 ramp(30, -10, Math.PI / 2);
 ramp(-30, 10, -Math.PI / 2);
+
+// More jumps
+ramp(10, 20, -Math.PI / 2);
+ramp(-10, -20, Math.PI / 2);
+ramp(-20, 10, Math.PI);
+ramp(20, -10, 0);
+ramp(30, 22, -Math.PI / 2, 1.8, 5);
+ramp(-30, -22, Math.PI / 2, 1.8, 5);
+
+// Evening sky
+const skyGeo = new THREE.SphereGeometry(200, 24, 12);
+const skyColors = [], top = new THREE.Color(0x3b6fc4), low = new THREE.Color(0xffc48a), tmp = new THREE.Color();
+for (let i = 0; i < skyGeo.attributes.position.count; i++) {
+  tmp.copy(low).lerp(top, THREE.MathUtils.clamp(skyGeo.attributes.position.getY(i) / 90, 0, 1));
+  skyColors.push(tmp.r, tmp.g, tmp.b);
+}
+skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(skyColors, 3));
+scene.add(new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false })));
+scene.fog.color.set(0xe8c4a8);
+
+// Traffic and people are instanced, so they cost very little
+const helper = new THREE.Object3D();
+function instanced(geo, count, color) {
+  const m = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color }), count);
+  m.frustumCulled = false;
+  scene.add(m);
+  return m;
+}
+function place(mesh, i, x, y, z) {
+  helper.position.set(x, y, z);
+  helper.updateMatrix();
+  mesh.setMatrixAt(i, helper.matrix);
+  mesh.instanceMatrix.needsUpdate = true;
+}
+const traffic = [];
+[-27, -7, 13, 33].forEach((x, i) => {
+  const dir = i % 2 ? -1 : 1;
+  traffic.push({ x, z: -40 + i * 17, dir }, { x, z: 15 + i * 9, dir });
+});
+const carBody = instanced(new THREE.BoxGeometry(1.5, 0.6, 3.4), traffic.length, 0xffffff);
+const carTop = instanced(new THREE.BoxGeometry(1.4, 0.55, 1.8), traffic.length, 0x223344);
+const carWheels = instanced(new THREE.BoxGeometry(1.6, 0.5, 0.55), traffic.length * 2, 0x111111);
+traffic.forEach((c, i) => carBody.setColorAt(i, new THREE.Color([0xe63946, 0xffb703, 0x2a9d8f, 0xf1faee][i % 4])));
+
+const people = [];
+for (let i = 0; i < 12; i++) {
+  const h = houses[i * 2];
+  people.push({ x: h.x, z: h.z + 5.7, home: h.x, t: i * 2.1 });
+}
+const torsos = instanced(new THREE.CylinderGeometry(0.2, 0.25, 0.75, 8), people.length, 0xffffff);
+const legs = instanced(new THREE.BoxGeometry(0.28, 0.7, 0.18), people.length, 0x2b2d42);
+const heads = instanced(new THREE.SphereGeometry(0.17, 10, 8), people.length, 0xe8b894);
+people.forEach((_, i) => torsos.setColorAt(i, new THREE.Color([0xd62828, 0x3a86ff, 0x8338ec, 0x06d6a0][i % 4])));
+
+function moveTown(dt) {
+  traffic.forEach((c, i) => {
+    c.z += c.dir * 6 * dt;
+    if (Math.abs(c.z) > HALF - 3) c.z = -c.dir * (HALF - 3);
+    place(carBody, i, c.x, 0.65, c.z);
+    place(carTop, i, c.x, 1.2, c.z - c.dir * 0.2);
+    place(carWheels, i * 2, c.x, 0.3, c.z - 1.1);
+    place(carWheels, i * 2 + 1, c.x, 0.3, c.z + 1.1);
+  });
+  people.forEach((o, i) => {
+    o.t += dt * 0.35;
+    o.x = o.home + Math.sin(o.t) * 4;
+    place(legs, i, o.x, 0.38, o.z);
+    place(torsos, i, o.x, 1.1, o.z);
+    place(heads, i, o.x, 1.65, o.z);
+  });
+}
 
 function ground(x, z) {
   for (const r of ramps) {
@@ -281,6 +392,12 @@ lampBox.material.emissive.set(0xffffcc);
 // Suspension
 for (const x of [-0.07, 0.07]) cyl(bar, 0.018, 0.018, 0.22, 0x8844ff, x, 0.25, 0);
 wheel(bar, 0);
+
+const blob = new THREE.Mesh(new THREE.CircleGeometry(0.55, 20),
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
+blob.rotation.x = -Math.PI / 2;
+blob.scale.set(0.5, 1.2, 1);
+rig.add(blob);
 
 // Score sign
 const canvas = document.createElement('canvas');
@@ -430,6 +547,20 @@ function update(dt) {
     if (hard) { crash(); return; }
   }
   const g = ground(nx, nz);
+  const hitBy = p.y < 1.3 && traffic.find(c => Math.abs(nx - c.x) < 1.1 && Math.abs(nz - c.z) < 2.1);
+  if (hitBy) {
+    p.x = hitBy.x - 1.8;
+    speed = 0;
+    crash();
+    return;
+  }
+  if (p.y < 1.5 && people.some(o => {
+    const d = Math.hypot(nx - o.x, nz - o.z);
+    return d < 0.6 && d < Math.hypot(p.x - o.x, p.z - o.z);
+  })) {
+    speed = 0; nx = p.x; nz = p.z;
+    show('Watch out! Score: ' + score);
+  }
 
   if (!air) {
     const rise = (g - p.y) / dt;
@@ -469,6 +600,7 @@ function update(dt) {
   dip += dipSpeed * dt;
   if (fall <= 0) scooter.position.y = dip;
   meterShow(Math.round(speed * 3.6));
+  blob.position.y = g - p.y + 0.04;
   for (const c of coins) {
     c.rotation.y += 3 * dt;
     if (c.visible && Math.hypot(c.position.x - p.x, c.position.z - p.z) < 1 && Math.abs(c.position.y - p.y - 0.8) < 1.5) {
@@ -484,6 +616,7 @@ function update(dt) {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
+  moveTown(dt);
   if (renderer.xr.isPresenting && dt > 0) update(dt);
   else {
     // Preview on the phone
